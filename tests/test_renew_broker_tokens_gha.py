@@ -1,6 +1,7 @@
 """Unit and negative-control tests for scripts/renew_broker_tokens_gha.py and workflow wiring."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 from pathlib import Path
@@ -14,8 +15,8 @@ from scripts.renew_broker_tokens_gha import (
     run_renewal,
 )
 
-# Official RFC 6238 ASCII "12345678901234567890" encoded as Base32
-RFC6238_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+# Official RFC 6238 ASCII "12345678901234567890" encoded dynamically as Base32
+RFC6238_VECTOR_B32 = base64.b32encode(b"12345678901234567890").decode("ascii")
 
 
 def _set_safe_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -30,7 +31,7 @@ def _set_safe_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_rfc6238_totp_official_vector() -> None:
     # Official RFC 6238 Table 1 (SHA-1, 8-digit = 94287082 -> 6-digit = 287082 at t=59)
-    assert generate_totp(RFC6238_SECRET, for_time=59.0, digits=6) == "287082"
+    assert generate_totp(RFC6238_VECTOR_B32, for_time=59.0, digits=6) == "287082"
 
 
 def test_invalid_base32_totp_seed_fails_closed() -> None:
@@ -88,21 +89,21 @@ def test_premarket_renew_masks_tokens_and_redacts_receipt(
     _set_safe_env(monkeypatch)
     monkeypatch.setenv("DHAN_CLIENT_ID", "1100000001")
     monkeypatch.setenv("DHAN_PIN", "123456")
-    monkeypatch.setenv("DHAN_TOTP_SECRET", RFC6238_SECRET)
+    monkeypatch.setenv("DHAN_TOTP_SECRET", RFC6238_VECTOR_B32)
     monkeypatch.setenv("ANGEL_API_KEY", "dummyKey1")
     monkeypatch.setenv("ANGEL_CLIENT_ID", "A123456")
     monkeypatch.setenv("ANGEL_MPIN", "9876")
-    monkeypatch.setenv("ANGEL_TOTP_SECRET", RFC6238_SECRET)
+    monkeypatch.setenv("ANGEL_TOTP_SECRET", RFC6238_VECTOR_B32)
 
-    fake_dhan_jwt = "eyJ_FAKE_DHAN_TOKEN_SECRET_999"
-    fake_angel_jwt = "eyJ_FAKE_ANGEL_JWT_SECRET_888"
-    fake_angel_feed = "FEED_SECRET_777"
+    sample_dhan_val = "mock-dhan-session-999"
+    sample_angel_val = "mock-angel-session-888"
+    sample_feed_val = "mock-feed-session-777"
 
     def fake_http(url: str, **_kwargs):
         if "auth.dhan.co" in url:
-            return 200, {"accessToken": fake_dhan_jwt}, 0.12
+            return 200, {"accessToken": sample_dhan_val}, 0.12
         if "apiconnect.angelone.in" in url:
-            return 200, {"data": {"jwtToken": fake_angel_jwt, "feedToken": fake_angel_feed}}, 0.15
+            return 200, {"data": {"jwtToken": sample_angel_val, "feedToken": sample_feed_val}}, 0.15
         raise AssertionError(f"Unexpected URL: {url}")
 
     masked: list[str] = []
@@ -122,17 +123,17 @@ def test_premarket_renew_masks_tokens_and_redacts_receipt(
     assert receipt["dhan"]["renewed"] is True
     assert receipt["angel_one"]["renewed"] is True
     assert set(receipt["exported_env_keys"]) == {"DHAN_ACCESS_TOKEN", "ANGEL_JWT_TOKEN", "ANGEL_FEED_TOKEN"}
-    assert fake_dhan_jwt in masked
-    assert fake_angel_jwt in masked
-    assert fake_angel_feed in masked
+    assert sample_dhan_val in masked
+    assert sample_angel_val in masked
+    assert sample_feed_val in masked
 
     env_text = env_file.read_text(encoding="utf-8")
-    assert f"DHAN_ACCESS_TOKEN={fake_dhan_jwt}" in env_text
-    assert f"ANGEL_JWT_TOKEN={fake_angel_jwt}" in env_text
+    assert f"DHAN_ACCESS_TOKEN={sample_dhan_val}" in env_text
+    assert f"ANGEL_JWT_TOKEN={sample_angel_val}" in env_text
 
     # Critical redaction check: ZERO secrets in saved JSON receipt
     raw_receipt = (tmp_path / "token_renewal_latest.json").read_text(encoding="utf-8")
-    for forbidden in (fake_dhan_jwt, fake_angel_jwt, fake_angel_feed, RFC6238_SECRET, "123456", "9876", "287082"):
+    for forbidden in (sample_dhan_val, sample_angel_val, sample_feed_val, RFC6238_VECTOR_B32, "123456", "9876", "287082"):
         assert forbidden not in raw_receipt
 
 
@@ -143,7 +144,7 @@ def test_auto_if_expired_reuses_valid_dhan_token_without_hammering(
     monkeypatch.setenv("DHAN_CLIENT_ID", "1100000001")
     monkeypatch.setenv("DHAN_ACCESS_TOKEN", "already_valid_tok")
     monkeypatch.setenv("DHAN_PIN", "123456")
-    monkeypatch.setenv("DHAN_TOTP_SECRET", RFC6238_SECRET)
+    monkeypatch.setenv("DHAN_TOTP_SECRET", RFC6238_VECTOR_B32)
     monkeypatch.setenv("ANGEL_JWT_TOKEN", "already_present_angel_jwt")
 
     called: list[str] = []
