@@ -36,7 +36,7 @@ All previously retired Google Cloud Platform deployment and mutation workflows (
 
 ## Scheduling authority
 
-GitHub Actions `schedule:` remains prohibited. Runtime recurrence belongs to the local laptop Windows Service.
+GitHub Actions `schedule:` remains prohibited for all workflows except the single owner-authorized zero-cost (`INR 0.00`) autopilot workflow `nse_options_autopilot.yml` (runs on free `ubuntu-latest` runners, `contents: read`, `persist-credentials: false`, permanently locked to `ANALYZE_MODE=1`, `PAPER_MODE=1`, `LIVE_TRADING_ENABLED=0`, `AUTO_EXECUTE_TRADES=0`, `LIVE_ORDER_AUTHORITY=0`, skipping weekends and official NSE 2026 holidays including Dec 25, 2026). All other workflows remain strictly forbidden from using `schedule:`.
 
 ## Operating rules
 

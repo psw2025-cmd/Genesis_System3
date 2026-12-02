@@ -1,0 +1,114 @@
+name: NSE_Options_Autopilot (Free Linux Cron - INR 0.00)
+
+on:
+  schedule:
+    # 1. Pre-market token & 12-Gate health check: 08:45 IST (03:15 UTC, Mon-Fri)
+    - cron: '15 3 * * 1-5'
+    # 2. Market-hours scan, guarded placesmartorder (analyze_mode=true) & trailing SL
+    #    every 5 minutes from 09:20-15:10 IST (03:50-09:40 UTC, Mon-Fri)
+    - cron: '50,55 3 * * 1-5'
+    - cron: '*/5 4-8 * * 1-5'
+    - cron: '0-40/5 9 * * 1-5'
+    # 3. Automatic intraday square-off: 15:15 IST (09:45 UTC, Mon-Fri)
+    - cron: '45 9 * * 1-5'
+    # 4. Post-market ledger sync & Telegram EOD summary (@System3PSWBot): 15:35 IST (10:05 UTC, Mon-Fri)
+    - cron: '5 10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Autopilot phase to run"
+        required: true
+        default: "dry-run"
+        type: choice
+        options:
+          - dry-run
+          - premarket
+          - intraday
+          - squareoff
+          - eod
+      force_dry_run:
+        description: "Run dry-run even on weekends or NSE holidays"
+        required: false
+        default: true
+        type: boolean
+      send_telegram:
+        description: "Send EOD summary to @System3PSWBot (EOD non-dry-run only)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nse-options-autopilot-${{ github.event.schedule || github.event.inputs.phase || 'manual' }}
+  cancel-in-progress: false
+
+env:
+  SYSTEM3_MODE: analyze
+  ANALYZE_MODE: "1"
+  PAPER_MODE: "1"
+  LIVE_TRADING_ENABLED: "0"
+  SYSTEM3_LIVE_TRADING_ALLOWED: "0"
+  AUTO_EXECUTE_TRADES: "0"
+  LIVE_ORDER_AUTHORITY: "0"
+  ORDER_PLACEMENT_ALLOWED: "false"
+
+jobs:
+  nse-options-autopilot:
+    name: Free Cloud Autopilot (INR 0.00 / Analyzer Locked)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository (read-only, no persisted credentials)
+        uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lightweight Excel audit dependency (free)
+        run: python -m pip install --disable-pip-version-check --quiet openpyxl
+
+      - name: Run NSE_Options_Autopilot (Fail-Closed / Analyzer Mode Only)
+        env:
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_PHASE: ${{ github.event.inputs.phase }}
+          INPUT_FORCE_DRY_RUN: ${{ github.event.inputs.force_dry_run }}
+          INPUT_SEND_TELEGRAM: ${{ github.event.inputs.send_telegram }}
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
+          ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          OPENALGO_BASE_URL: ${{ secrets.OPENALGO_BASE_URL }}
+          OPENALGO_API_KEY: ${{ secrets.OPENALGO_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          ARGS=(--out-dir reports/latest/nse_options_autopilot)
+          if [ -n "${INPUT_PHASE:-}" ]; then
+            ARGS+=(--phase "${INPUT_PHASE}")
+          fi
+          if [ "${INPUT_PHASE:-}" = "dry-run" ] || [ "${INPUT_FORCE_DRY_RUN:-}" = "true" ]; then
+            ARGS+=(--dry-run --force-dry-run)
+          fi
+          if [ "${INPUT_SEND_TELEGRAM:-}" = "true" ] || [ "${GITHUB_EVENT_SCHEDULE:-}" = "5 10 * * 1-5" ]; then
+            ARGS+=(--send-telegram)
+          fi
+          python scripts/nse_options_autopilot_gha.py "${ARGS[@]}"
+
+      - name: Upload timestamped autopilot evidence artifact (free)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nse-options-autopilot-${{ github.run_number }}-${{ github.run_attempt }}
+          path: reports/latest/nse_options_autopilot/
+          if-no-files-found: warn
+          retention-days: 30
