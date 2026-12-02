@@ -36,6 +36,11 @@ on:
         required: false
         default: false
         type: boolean
+      renew_tokens:
+        description: "Explicitly trigger live Dhan + Angel TOTP/PIN renewal on manual dispatch"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -74,6 +79,34 @@ jobs:
       - name: Install lightweight Excel audit dependency (free)
         run: python -m pip install --disable-pip-version-check --quiet openpyxl
 
+      - name: Pre-market Dhan & Angel token renewal (08:45 IST / TOTP+PIN)
+        env:
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_PHASE: ${{ github.event.inputs.phase }}
+          INPUT_FORCE_DRY_RUN: ${{ github.event.inputs.force_dry_run }}
+          INPUT_RENEW_TOKENS: ${{ github.event.inputs.renew_tokens }}
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          DHAN_PIN: ${{ secrets.DHAN_PIN }}
+          DHAN_TOTP_SECRET: ${{ secrets.DHAN_TOTP_SECRET }}
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+          ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
+          ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+        run: |
+          set -euo pipefail
+          RENEW_MODE="auto-if-expired"
+          if [ "${INPUT_RENEW_TOKENS:-}" = "true" ] || [ "${GITHUB_EVENT_SCHEDULE:-}" = "15 3 * * 1-5" ]; then
+            RENEW_MODE="premarket-renew"
+          elif [ "${INPUT_PHASE:-}" = "dry-run" ] || [ "${INPUT_FORCE_DRY_RUN:-}" = "true" ]; then
+            RENEW_MODE="dry-run"
+          elif [ "${INPUT_PHASE:-}" = "premarket" ]; then
+            RENEW_MODE="premarket-renew"
+          fi
+          python scripts/renew_broker_tokens_gha.py \
+            --mode "${RENEW_MODE}" \
+            --out-dir reports/latest/nse_options_autopilot
+
       - name: Run NSE_Options_Autopilot (Fail-Closed / Analyzer Mode Only)
         env:
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
@@ -81,7 +114,7 @@ jobs:
           INPUT_FORCE_DRY_RUN: ${{ github.event.inputs.force_dry_run }}
           INPUT_SEND_TELEGRAM: ${{ github.event.inputs.send_telegram }}
           DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
-          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          DHAN_ACCESS_TOKEN_SECRET: ${{ secrets.DHAN_ACCESS_TOKEN }}
           ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
           ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
           ANGEL_MPIN: ${{ secrets.ANGEL_MPIN }}
@@ -92,6 +125,8 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
+          # Prefer freshly renewed DHAN_ACCESS_TOKEN from GITHUB_ENV over static secret
+          export DHAN_ACCESS_TOKEN="${DHAN_ACCESS_TOKEN:-${DHAN_ACCESS_TOKEN_SECRET:-}}"
           ARGS=(--out-dir reports/latest/nse_options_autopilot)
           if [ -n "${INPUT_PHASE:-}" ]; then
             ARGS+=(--phase "${INPUT_PHASE}")
