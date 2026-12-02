@@ -16,6 +16,7 @@ AUTOMATIC = {
     "frontend-runtime-smoke.yml",
     "live-proof-center.yml",
     "llm-council.yml",
+    "nse_options_autopilot.yml",
     "repo-clean-forensic-toolkit.yml",
     "security-audit.yml",
     "sonarqube-audit.yml",
@@ -27,6 +28,9 @@ MANUAL_ONLY: set[str] = {"llm-council-trusted.yml"}
 ALLOWED = AUTOMATIC | MANUAL_ONLY
 
 FORENSIC_WORKFLOW = "workflow-priority-guard.yml"
+SCHEDULED_AUTOPILOT_WORKFLOWS = {
+    "nse_options_autopilot.yml",
+}
 EVENT_TRIGGER_WORKFLOWS = {
     FORENSIC_WORKFLOW,
 }
@@ -102,7 +106,8 @@ def main() -> int:
             raise SystemExit(f"WORKFLOW_TRIGGER_BLOCK_MISSING file={name}")
         match = forbidden_trigger.search(on_block)
         if match:
-            raise SystemExit(f"WORKFLOW_FORBIDDEN_TRIGGER file={name} match={match.group(1)!r}")
+            if not (match.group(1).lower() == "schedule" and name in SCHEDULED_AUTOPILOT_WORKFLOWS):
+                raise SystemExit(f"WORKFLOW_FORBIDDEN_TRIGGER file={name} match={match.group(1)!r}")
         event_match = event_trigger.search(on_block)
         if event_match and name not in EVENT_TRIGGER_WORKFLOWS:
             raise SystemExit(
@@ -170,6 +175,24 @@ def main() -> int:
     if "python scripts/system3_live_proof_center.py" not in proof_text:
         raise SystemExit("LIVE_PROOF_CENTER_CANONICAL_SCRIPT_MISSING")
 
+    autopilot_text = workflow_text["nse_options_autopilot.yml"]
+    autopilot_on = trigger_blocks["nse_options_autopilot.yml"]
+    if "schedule:" not in autopilot_on or "workflow_dispatch:" not in autopilot_on:
+        raise SystemExit("AUTOPILOT_TRIGGERS_MISSING")
+    if re.search(
+        r"^\s*(contents|actions|deployments|issues|pull-requests|checks|statuses):\s*write\s*$",
+        autopilot_text,
+        re.IGNORECASE | re.MULTILINE,
+    ):
+        raise SystemExit("AUTOPILOT_WRITE_PERMISSION_FORBIDDEN")
+    if "persist-credentials: false" not in autopilot_text:
+        raise SystemExit("AUTOPILOT_PERSIST_CREDENTIALS_NOT_DISABLED")
+    if "python scripts/nse_options_autopilot_gha.py" not in autopilot_text:
+        raise SystemExit("AUTOPILOT_CANONICAL_SCRIPT_MISSING")
+    for lock_marker in ('ANALYZE_MODE: "1"', 'PAPER_MODE: "1"', 'LIVE_TRADING_ENABLED: "0"', 'LIVE_ORDER_AUTHORITY: "0"'):
+        if lock_marker not in autopilot_text:
+            raise SystemExit(f"AUTOPILOT_SAFETY_LOCK_MISSING marker={lock_marker}")
+
     for name in (
         "frontend-runtime-smoke.yml",
         "codeql-security.yml",
@@ -190,7 +213,7 @@ def main() -> int:
             "unexpected": [],
             "self_hosted": False,
             "retired_runtime_workflows": False,
-            "scheduled_github_workflows": False,
+            "scheduled_github_workflows": sorted(SCHEDULED_AUTOPILOT_WORKFLOWS),
             "event_forensic_responder": FORENSIC_WORKFLOW,
             "event_monitored_workflow_count": len(FORENSIC_MONITORED_WORKFLOWS),
             "event_responder_write_permissions": False,
