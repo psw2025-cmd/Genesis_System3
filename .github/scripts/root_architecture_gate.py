@@ -158,10 +158,11 @@ def check_protected_paths_not_changed(files: list[str]) -> dict:
         "docs/ci_truth/",
         "reports/ci_truth/",
     )
-    # Audited non-execution scheduling files explicitly allowed:
+    # Audited non-execution scheduling and read-only diagnostic files:
     allowed_files = {
         "core/engine/system3_phase82_job_scheduler.py",
         "core/engine/system3_scheduler_catchup.py",
+        "core/engine/dhan_monday_diagnostic.py",
     }
     violations = []
     for f in files:

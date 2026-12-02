@@ -164,6 +164,10 @@ jobs:
           python -m py_compile src/quant/alpha_truth.py
           echo "compile_proof=PASS"
 
+      - name: Pre-market diagnostic read-only and console safety regressions
+        shell: bash
+        run: python -m unittest tests.test_dhan_monday_diagnostic tests.test_root_architecture_diagnostic_scope
+
   full-proof-pack-validation:
     name: BLOCKING - full proof pack validation
     runs-on: ubuntu-latest
