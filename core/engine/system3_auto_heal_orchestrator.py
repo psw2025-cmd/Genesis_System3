@@ -402,41 +402,21 @@ class AutoHealOrchestrator:
             return None
 
     def heal_heartbeat(self) -> bool:
-        """Auto-heal heartbeat by updating it."""
-        try:
-            logger.info("🔧 Updating heartbeat...")
+        """Fail closed: only the real producer may refresh the authoritative heartbeat.
 
-            heartbeat_data = {
-                "timestamp": datetime.now().isoformat(),
-                "status": "running",
-                "autopilot_running": False,
-                "last_phase_run": datetime.now().isoformat(),
-                "last_curated_refresh": None,
-                "last_op_cycle": None,
-                "health": "good",
-                "last_error": None,
-                "uptime_seconds": 0,
-                "version": "1.0.0",
-                "agent_status": "active",
-                "auto_heal": True,
-            }
-
-            with HEARTBEAT_FILE.open("w", encoding="utf-8") as f:
-                json.dump(heartbeat_data, f, indent=2)
-
-            action = {
-                "type": "HEARTBEAT_HEAL",
-                "action": "UPDATED",
-                "timestamp": heartbeat_data["timestamp"],
-            }
-            self.healing_report["actions_taken"].append(action)
-            logger.info("✓ Heartbeat updated")
-            return True
-
-        except Exception as e:
-            logger.error(f"Error healing heartbeat: {e}")
-            self.healing_report["errors"].append(f"heal_heartbeat: {e}")
-            return False
+        Synthesizing a fresh timestamp here would misreport a crashed or stalled
+        pipeline as healthy and suppress incident response. Never manufacture
+        uptime, agent_status, position state, or trade evidence.
+        """
+        action = {
+            "type": "HEARTBEAT_RECOVERY",
+            "action": "ALERT_ONLY",
+            "details": "Authoritative heartbeat missing or stale; producer restart/health must be independently verified.",
+        }
+        self.healing_report["actions_taken"].append(action)
+        self.healing_report["errors"].append("HEARTBEAT_NOT_VERIFIED")
+        logger.error("Heartbeat not verified: refusing synthetic healthy status")
+        return False
 
     def run_full_healing_cycle(self) -> Dict[str, Any]:
         """Run complete auto-healing cycle."""
