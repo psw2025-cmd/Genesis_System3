@@ -396,6 +396,7 @@ jobs:
           set -euo pipefail
           python -m pytest tests/test_paper_selftest_truth.py -o addopts="" -v --tb=short
           python -m unittest -v tests.test_system3_heartbeat_truth
+          python -m unittest -v tests.test_system3_watchdog_truth
 
       - name: Closed market and stale forecast PAPER entry gates
         shell: bash

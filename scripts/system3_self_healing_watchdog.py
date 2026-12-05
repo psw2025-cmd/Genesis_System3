@@ -123,8 +123,17 @@ def check_validation_freshness() -> dict:
 def main():
     log("Health watchdog starting (broker token mutation disabled)")
     checks = [check_broker_token(), check_scheduler_config(), check_gain_rank_today(), check_disk_pressure(), check_validation_freshness()]
-    alerts = [c for c in checks if c["status"] in ("CRITICAL", "FAILED", "ALERT")]
+    # A missing/failed dependency must never be silently promoted to green.
+    # NOT_RUN_YET can be legitimate before an expected schedule or on a
+    # closed-market day, but it is NOT proof of successful operation.
+    unhealthy = {"CRITICAL", "FAILED", "ALERT", "ERROR", "MISSING", "EMPTY"}
+    inconclusive = {"NOT_RUN_YET", "AUTO_FIXED"}
+    alerts = [c for c in checks if c["status"] in unhealthy]
     fixed = [c for c in checks if c["status"] == "AUTO_FIXED"]
+    unresolved = [c for c in checks if c["status"] not in {"OK"}]
+    overall = ("CRITICAL" if alerts else
+               "NOT_VERIFIED" if any(c["status"] in inconclusive for c in unresolved) else
+               "OK" if not unresolved else "NOT_VERIFIED")
     for check in checks:
         log(f"{check['check']}: {check['status']} — {check['detail']}")
     result = {
@@ -132,10 +141,11 @@ def main():
         "checks": checks,
         "alerts": len(alerts),
         "auto_fixed": len(fixed),
-        "overall": "CRITICAL" if alerts else "OK",
+        "unresolved_checks": [c["check"] for c in unresolved],
+        "overall": overall,
     }
     save_json(ALERT_FILE, result)
-    return 1 if alerts else 0
+    return 0 if overall == "OK" else 1
 
 
 if __name__ == "__main__":
