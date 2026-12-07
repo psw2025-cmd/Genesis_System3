@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Cloud-Only Filtered Option Fetch (ATM +/- 10 strikes, current + next expiry).
+"""Cloud-Only Filtered Option Fetch (100% FREE / INR 0.00 — ATM +/- 10 strikes, current + next expiry).
 
 Replaces the retired 79,721-contract local laptop download (`full_option_download.py`).
-Runs strictly in the cloud via GitHub Actions (15:40 IST / 10:10 UTC Mon-Fri) or
-Google Cloud Run Job (`asia-south1`, project `system3-openalgo-safe`).
+Runs strictly on 100% FREE cloud infrastructure (INR 0.00, zero paid GCP billing):
+- Compute & Cron: GitHub Actions (`ubuntu-latest`, 15:40 IST / 10:10 UTC Mon-Fri)
+- Secrets & Auto-Rotation: GitHub Actions Secrets + `scripts/renew_broker_tokens_gha.py`
+- Cloud Storage: Google Drive (`NSE_Options_Autopilot/filtered_options/`) + GitHub Actions Artifacts
 
 Repository isolation:
-- Repo 1: psw2025-cmd/Genesis_System3 | GCP: system3-openalgo-safe | Broker: Dhan (DhanHQ v2)
-- Never mixes with Repo 2 (psw2025-cmd/angel-fno-scanner / fno-angel-prod-1790444589 / Angel One).
+- Repo 1: psw2025-cmd/Genesis_System3 | Broker: Dhan (DhanHQ v2 read-only)
+- Never mixes with Repo 2 (psw2025-cmd/angel-fno-scanner / Angel One).
 
 Permanent safety locks (fail-closed):
 - PAPER_MODE=1, ANALYZE_MODE=1, LIVE_TRADING_ENABLED=0,
   SYSTEM3_LIVE_TRADING_ALLOWED=0, AUTO_EXECUTE_TRADES=0, LIVE_ORDER_AUTHORITY=0.
 - Strictly read-only market/option-chain fetches; zero order routes ever called.
-- Refuses any local Windows C:\\ output path; saves only to cloud destinations
-  (Google Drive `NSE_Options_Autopilot/filtered_options/`, BigQuery when enabled,
-  and GitHub Actions artifacts).
+- Refuses any local Windows C:\\ output path; saves only to free cloud destinations
+  (Google Drive `NSE_Options_Autopilot/filtered_options/` and GitHub Actions artifacts).
 """
 from __future__ import annotations
 
@@ -99,9 +100,7 @@ NSE_HOLIDAYS_2026: dict[str, str] = {
 
 DRIVE_MASTER_FOLDER = "NSE_Options_Autopilot"
 DRIVE_SUBFOLDER = "filtered_options"
-GCP_PROJECT_ID = "system3-openalgo-safe"
-BQ_DATASET_DEFAULT = "system3_options"
-BQ_TABLE_DEFAULT = "filtered_option_contracts"
+COST_TIER = "FREE_INR_0.00_GITHUB_ACTIONS_AND_GDRIVE"
 
 TRUTHY = {"1", "true", "yes", "on", "live"}
 FALSY = {"0", "false", "no", "off", ""}
@@ -273,28 +272,14 @@ def filter_liquid_contracts(
     return filtered, stats
 
 
-def load_secret_from_gcp_or_env(secret_name: str, env_var: str, project_id: str = GCP_PROJECT_ID) -> tuple[str, str]:
-    """Read credential from Google Cloud Secret Manager when enabled, else from environment.
+def load_free_github_secret(env_var: str) -> tuple[str, str]:
+    """Read credential strictly from free GitHub Actions Secrets / environment.
 
-    Never prints or logs secret values. Returns (value, source_label).
+    Never prints or logs secret values. Zero paid Secret Manager dependency.
     """
     env_val = os.getenv(env_var, "").strip()
-    use_sm = os.getenv("USE_GCP_SECRET_MANAGER", "0").strip().lower() in TRUTHY
-    if use_sm:
-        try:
-            from google.cloud import secretmanager  # type: ignore
-
-            client = secretmanager.SecretManagerServiceClient()
-            name = f"projects/{project_id}/secrets/{secret_name}/versions/latest"
-            resp = client.access_secret_version(request={"name": name})
-            val = resp.payload.data.decode("utf-8").strip()
-            if val:
-                return val, f"gcp_secret_manager:{project_id}/{secret_name}"
-        except Exception:
-            # Fall back safely to env var (e.g. GitHub Actions auto-rotated secret)
-            pass
     if env_val:
-        return env_val, f"env:{env_var}"
+        return env_val, f"github_actions_secret:{env_var}"
     return "", "missing"
 
 
@@ -436,11 +421,13 @@ def write_filtered_outputs(
     payload = {
         "generated_at_ist": now_ist().isoformat(timespec="seconds"),
         "generated_at_utc": now_utc().isoformat(timespec="seconds"),
+        "cost_tier": COST_TIER,
+        "monthly_cost_inr": 0.0,
+        "paid_gcp_billing_required": False,
         "repository": "psw2025-cmd/Genesis_System3",
-        "gcp_project": GCP_PROJECT_ID,
         "broker": "Dhan (DhanHQ v2 read-only)",
         "destination_drive": f"{DRIVE_MASTER_FOLDER}/{DRIVE_SUBFOLDER}",
-        "destination_bigquery": f"{GCP_PROJECT_ID}.{BQ_DATASET_DEFAULT}.{BQ_TABLE_DEFAULT}",
+        "destination_github_artifact": "nse-options-autopilot-<run>",
         "safety_locks": safety,
         "filter_stats": stats,
         "meta": extra_meta,
@@ -472,11 +459,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"MARKET_CLOSED_SKIP: {today_ist.isoformat()} ({reason})")
         return 0
 
-    _, dhan_token_src = load_secret_from_gcp_or_env("dhan-access-token", "DHAN_ACCESS_TOKEN")
-    _, dhan_client_src = load_secret_from_gcp_or_env("system3-dhan-client-id", "DHAN_CLIENT_ID")
-    sa_json, sa_src = load_secret_from_gcp_or_env("gcp-drive-sa-key", "GCP_SERVICE_ACCOUNT_JSON")
+    _, dhan_token_src = load_free_github_secret("DHAN_ACCESS_TOKEN")
+    _, dhan_client_src = load_free_github_secret("DHAN_CLIENT_ID")
+    sa_json, sa_src = load_free_github_secret("GCP_SERVICE_ACCOUNT_JSON")
     if not sa_json:
-        sa_json, sa_src = load_secret_from_gcp_or_env("gcp-drive-sa-key", "GCP_SA_KEY")
+        sa_json, sa_src = load_free_github_secret("GCP_SA_KEY")
 
     if args.dry_run:
         # Synthetic deterministic dry-run fixture for CI / smoke verification
