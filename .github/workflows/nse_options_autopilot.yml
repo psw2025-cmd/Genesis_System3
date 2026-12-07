@@ -80,7 +80,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install lightweight Excel & Google Drive dependencies (free)
-        run: python -m pip install --disable-pip-version-check --quiet openpyxl google-api-python-client google-auth google-cloud-secret-manager
+        run: python -m pip install --disable-pip-version-check --quiet openpyxl google-api-python-client google-auth
 
       - name: Pre-market Dhan & Angel token renewal (08:45 IST / TOTP+PIN)
         env:
