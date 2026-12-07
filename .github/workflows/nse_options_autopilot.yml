@@ -13,6 +13,8 @@ on:
     - cron: '45 9 * * 1-5'
     # 4. Post-market ledger sync & Telegram EOD summary (@System3PSWBot): 15:35 IST (10:05 UTC, Mon-Fri)
     - cron: '5 10 * * 1-5'
+    # 5. Post-market Cloud-Only Filtered Option Fetch (ATM +/- 10 strikes, current + next expiry): 15:40 IST (10:10 UTC, Mon-Fri)
+    - cron: '10 10 * * 1-5'
   workflow_dispatch:
     inputs:
       phase:
@@ -26,6 +28,7 @@ on:
           - intraday
           - squareoff
           - eod
+          - filtered-options
       force_dry_run:
         description: "Run dry-run even on weekends or NSE holidays"
         required: false
@@ -63,7 +66,7 @@ jobs:
   nse-options-autopilot:
     name: Free Cloud Autopilot (INR 0.00 / Analyzer Locked)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository (read-only, no persisted credentials)
         uses: actions/checkout@v4
@@ -76,8 +79,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install lightweight Excel audit dependency (free)
-        run: python -m pip install --disable-pip-version-check --quiet openpyxl
+      - name: Install lightweight Excel & Google Drive dependencies (free)
+        run: python -m pip install --disable-pip-version-check --quiet openpyxl google-api-python-client google-auth google-cloud-secret-manager
 
       - name: Pre-market Dhan & Angel token renewal (08:45 IST / TOTP+PIN)
         env:
@@ -108,6 +111,7 @@ jobs:
             --out-dir reports/latest/nse_options_autopilot
 
       - name: Run NSE_Options_Autopilot (Fail-Closed / Analyzer Mode Only)
+        if: ${{ github.event.schedule != '10 10 * * 1-5' && github.event.inputs.phase != 'filtered-options' }}
         env:
           GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_PHASE: ${{ github.event.inputs.phase }}
@@ -125,7 +129,6 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           set -euo pipefail
-          # Prefer freshly renewed DHAN_ACCESS_TOKEN from GITHUB_ENV over static secret
           export DHAN_ACCESS_TOKEN="${DHAN_ACCESS_TOKEN:-${DHAN_ACCESS_TOKEN_SECRET:-}}"
           ARGS=(--out-dir reports/latest/nse_options_autopilot)
           if [ -n "${INPUT_PHASE:-}" ]; then
@@ -138,6 +141,23 @@ jobs:
             ARGS+=(--send-telegram)
           fi
           python scripts/nse_options_autopilot_gha.py "${ARGS[@]}"
+
+      - name: Run Cloud Filtered Option Fetch (ATM +/- 10 strikes, Current+Next Expiry | 15:40 IST)
+        if: ${{ github.event.schedule == '10 10 * * 1-5' || github.event.inputs.phase == 'filtered-options' }}
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_ACCESS_TOKEN_SECRET: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          INPUT_FORCE_DRY_RUN: ${{ github.event.inputs.force_dry_run }}
+        run: |
+          set -euo pipefail
+          export DHAN_ACCESS_TOKEN="${DHAN_ACCESS_TOKEN:-${DHAN_ACCESS_TOKEN_SECRET:-}}"
+          ARGS=(--out-dir reports/latest/nse_options_autopilot/filtered_options --atm-strikes 10 --expiries 2 --upload-drive)
+          if [ "${INPUT_FORCE_DRY_RUN:-}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python scripts/cloud_filtered_option_fetch.py "${ARGS[@]}"
 
       - name: Upload timestamped autopilot evidence artifact (free)
         if: always()
