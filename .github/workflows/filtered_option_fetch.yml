@@ -1,0 +1,107 @@
+name: Filtered Option Fetch (Cloud-Only ATM ± 10 | 15:40 IST)
+
+on:
+  schedule:
+    # 15:40 IST = 10:10 UTC, Monday–Friday (after NSE/BSE market close)
+    - cron: '10 10 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run offline dry-run verification without live network calls"
+        required: false
+        default: false
+        type: boolean
+      upload_drive:
+        description: "Upload filtered CSV and manifest to Google Drive (NSE_Options_Autopilot/filtered_options)"
+        required: false
+        default: true
+        type: boolean
+      atm_strikes:
+        description: "Strikes each side of ATM (default 10 => 21 strikes)"
+        required: false
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: filtered-option-fetch-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SYSTEM3_MODE: analyze
+  ANALYZE_MODE: "1"
+  PAPER_MODE: "1"
+  LIVE_TRADING_ENABLED: "0"
+  SYSTEM3_LIVE_TRADING_ALLOWED: "0"
+  AUTO_EXECUTE_TRADES: "0"
+  LIVE_ORDER_AUTHORITY: "0"
+  ORDER_PLACEMENT_ALLOWED: "false"
+
+jobs:
+  filtered-option-fetch:
+    name: Cloud Filtered Option Fetch (ATM ± 10 / Current+Next Expiry)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout psw2025-cmd/Genesis_System3 (read-only)
+        uses: actions/checkout@v4
+        with:
+          clean: true
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Google Drive / Secret Manager client libraries
+        run: |
+          python -m pip install --disable-pip-version-check --quiet \
+            google-api-python-client google-auth google-cloud-secret-manager
+
+      - name: Auto-rotate Dhan read-only token if needed
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_ACCESS_TOKEN: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          DHAN_PIN: ${{ secrets.DHAN_PIN }}
+          DHAN_TOTP_SECRET: ${{ secrets.DHAN_TOTP_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -f scripts/renew_broker_tokens_gha.py ]; then
+            python scripts/renew_broker_tokens_gha.py \
+              --mode auto-if-expired \
+              --out-dir reports/latest/filtered_options
+          fi
+
+      - name: Run Cloud Filtered Option Fetch (ATM ± 10, Current + Next Expiry)
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          DHAN_ACCESS_TOKEN_SECRET: ${{ secrets.DHAN_ACCESS_TOKEN }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          INPUT_UPLOAD_DRIVE: ${{ github.event.inputs.upload_drive }}
+          INPUT_ATM_STRIKES: ${{ github.event.inputs.atm_strikes }}
+        run: |
+          set -euo pipefail
+          export DHAN_ACCESS_TOKEN="${DHAN_ACCESS_TOKEN:-${DHAN_ACCESS_TOKEN_SECRET:-}}"
+          ARGS=(--out-dir reports/latest/filtered_options --atm-strikes "${INPUT_ATM_STRIKES:-10}" --expiries 2)
+          if [ "${INPUT_DRY_RUN:-}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          if [ "${INPUT_UPLOAD_DRIVE:-true}" != "false" ]; then
+            ARGS+=(--upload-drive)
+          fi
+          python scripts/cloud_filtered_option_fetch.py "${ARGS[@]}"
+
+      - name: Upload filtered option dataset artifact (30 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filtered-options-atm10-${{ github.run_number }}-${{ github.run_attempt }}
+          path: reports/latest/filtered_options/
+          if-no-files-found: warn
+          retention-days: 30
