@@ -319,7 +319,12 @@ def fetch_dhan_scrip_master_options(timeout_sec: int = 60) -> list[dict[str, Any
                 "security_id": str(r.get("SEM_SMST_SECURITY_ID") or r.get("SECURITY_ID") or "").strip(),
                 "name": underlying,
                 "exchange": "BFO" if exch == "BSE" else "NFO",
-                "expiry": str(r.get("SEM_EXPIRY_DATE") or r.get("EXPIRY_DATE") or "").strip(),
+                "expiry": str(
+                    r.get("SM_EXPIRY_DATE")
+                    or r.get("SEM_EXPIRY_DATE")
+                    or r.get("EXPIRY_DATE")
+                    or ""
+                ).strip(),
                 "strike": r.get("SEM_STRIKE_PRICE") or r.get("STRIKE_PRICE") or 0,
                 "type": opt_type,
                 "lot_size": r.get("SEM_LOT_UNITS") or r.get("LOT_SIZE") or "",
