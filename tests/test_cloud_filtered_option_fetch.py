@@ -129,3 +129,31 @@ def test_cli_dry_run_writes_manifest_and_csv(tmp_path: Path, monkeypatch):
     # 5 indices * 2 expiries * 21 strikes * 2 sides = 420 contracts (vs 1530 raw in fixture)
     assert manifest["filter_stats"]["filtered_contracts_output"] == 420
     assert manifest["filter_stats"]["reduction_pct"] > 70.0
+
+
+def test_dhan_sm_expiry_date_schema_parses_nonzero_contracts(monkeypatch):
+    """Regression test: Dhan detailed scrip master uses SM_EXPIRY_DATE (not SEM_EXPIRY_DATE)."""
+    from scripts import cloud_filtered_option_fetch as mod
+
+    sample_csv = (
+        "EXCH_ID,SEGMENT,SECURITY_ID,INSTRUMENT,UNDERLYING_SYMBOL,SYMBOL_NAME,SM_EXPIRY_DATE,STRIKE_PRICE,OPTION_TYPE,LOT_SIZE\n"
+        "NSE,D,1001,OPTIDX,NIFTY,NIFTY-Dec2026-24500-CE,2026-12-08,24500.0,CE,75\n"
+        "NSE,D,1002,OPTIDX,NIFTY,NIFTY-Dec2026-24500-PE,2026-12-08,24500.0,PE,75\n"
+    )
+
+    class _Resp:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return sample_csv.encode("utf-8")
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda req, timeout=60: _Resp())
+    rows = mod.fetch_dhan_scrip_master_options()
+    assert len(rows) == 2
+    assert rows[0]["expiry"] == "2026-12-08"
+    filtered, stats = filter_liquid_contracts(rows, {"NIFTY": 24500.0}, as_of_date=dt.date(2026, 12, 7))
+    assert len(filtered) == 2
+    assert stats["underlyings_matched"] == 1
+
